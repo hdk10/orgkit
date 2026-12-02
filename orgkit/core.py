@@ -208,8 +208,19 @@ def list_top_dirs(repo_root: Path, exclude: set[str] | None = None) -> list[str]
     )
 
 
+def repo_role(repo_root: Path) -> str | None:
+    """Single-role repo mode: roles.json `_meta.repo_role` names the one role whose
+    folder IS the repo root (e.g. a `data-science` repo). None in multi-role repos."""
+    return (load_roles_cfg(repo_root).get("_meta") or {}).get("repo_role") or None
+
+
+def role_path(repo_root: Path, role: str) -> Path:
+    """Folder that holds a role's projects + memory/. The repo root in single-role mode."""
+    return repo_root if repo_role(repo_root) == role else repo_root / role
+
+
 def role_memory_dir(repo_root: Path, role: str) -> Path:
-    return repo_root / role / "memory"
+    return role_path(repo_root, role) / "memory"
 
 
 def role_md_path(repo_root: Path, role: str) -> Path:
@@ -221,7 +232,7 @@ def pending_md_path(repo_root: Path, role: str) -> Path:
 
 
 def project_md_path(repo_root: Path, role: str, project: str) -> Path:
-    return repo_root / role / project / "memory" / "PROJECT.md"
+    return role_path(repo_root, role) / project / "memory" / "PROJECT.md"
 
 
 def global_claude_md_path(repo_root: Path) -> Path:

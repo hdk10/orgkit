@@ -29,6 +29,8 @@ _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE))
 
 from core import (  # noqa: E402
+    repo_role,
+    role_path,
     detect_repo_root,
     load_roles,
     read_marker_ts,
@@ -257,6 +259,8 @@ def _save_state(p: Path, st: dict) -> None:
 # ---------------------------------------------------------------------------
 
 def _read_global_claude_md(repo_root: Path) -> str:
+    if repo_role(repo_root):
+        return ""  # single-role repo: Claude Code already loads this CLAUDE.md itself
     p = global_claude_md_path(repo_root)
     if not p.is_file():
         return ""
@@ -271,16 +275,33 @@ def _read_global_claude_md(repo_root: Path) -> str:
     )
 
 
+def _detail_index(repo_root: Path, role: str) -> str:
+    """Tiered brain: list memory/role/*.md detail files (read on demand, not injected)."""
+    d = role_memory_dir(repo_root, role) / "role"
+    if not d.is_dir():
+        return ""
+    rel = role_memory_dir(repo_root, role).relative_to(repo_root).as_posix()
+    rows = []
+    for f in sorted(d.glob("*.md")):
+        first = next((l.strip("# ").strip() for l in safe_read(f).splitlines() if l.strip()), f.stem)
+        rows.append(f"- `{rel}/role/{f.name}` ({f.stat().st_size // 1024 + 1} KB): {first}")
+    return (
+        "\n\n## Detail tier (not loaded; Read the file before work it covers)\n\n"
+        + "\n".join(rows) + "\n"
+    )
+
+
 def _read_role_md(repo_root: Path, role: str) -> str:
     p = role_md_path(repo_root, role)
     body = safe_read(p, "(no ROLE.md found — empty role memory)")
+    rel = p.relative_to(repo_root).as_posix()
     return (
         f"# Role memory injected: {role}\n\n"
-        f"_The session is operating inside `{role}/`. Below is `{role}/memory/ROLE.md`, "
-        f"the accumulated team knowledge for this role. Use it as context; capture new "
-        f"insight live per the directive below._\n\n"
+        f"_Below is `{rel}`, the accumulated team knowledge for this role (core tier). "
+        f"Use it as context; capture new insight live per the directive below._\n\n"
         "---\n\n"
         + body
+        + _detail_index(repo_root, role)
     )
 
 
@@ -415,6 +436,10 @@ def main() -> int:
             inside = False
             parts = ()
 
+        single = repo_role(repo_root)
+        if inside and single:
+            # Single-role repo: the repo root IS the role; parts[0] is the project.
+            parts = (single, *parts)
         if inside and parts and parts[0] in roles:
             role = parts[0]
             # Detect project level: <role>/<project>/...
@@ -422,7 +447,7 @@ def main() -> int:
             if len(parts) >= 2 and not parts[1].startswith("."):
                 candidate_proj = parts[1]
                 # Confirm there's a PROJECT.md (or at minimum the dir exists)
-                proj_dir = repo_root / role / candidate_proj
+                proj_dir = role_path(repo_root, role) / candidate_proj
                 if proj_dir.is_dir():
                     project = candidate_proj
 

@@ -54,6 +54,8 @@ _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE))
 
 from core import (  # noqa: E402
+    repo_role,
+    role_path,
     detect_repo_root,
     load_roles,
     read_marker_ts,
@@ -273,6 +275,9 @@ def _active_role(repo_root: Path, cwd: str | None, roles: dict) -> str | None:
         parts = Path(cwd).resolve().relative_to(repo_root.resolve()).parts
     except (ValueError, OSError):
         return None
+    single = repo_role(repo_root)
+    if single:
+        return single
     if parts and parts[0] in roles:
         return parts[0]
     return None
@@ -304,7 +309,7 @@ def tag_scrape_all(
     summary: list[tuple[str, int, int]] = []
 
     for role in sorted(roles.keys()):
-        role_dir = repo_root / role
+        role_dir = role_path(repo_root, role)
         if not role_dir.is_dir():
             continue
 

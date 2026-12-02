@@ -7,6 +7,14 @@ You are the **autonomous reconciler** for the **$ARGUMENTS** role's memory. No h
 
 This is a full RECONCILE, not an append. You are rewriting the brain to be better than you found it.
 
+> **Paths (read first).** `<mem>` below means the role's memory dir: `$ARGUMENTS/memory/` normally, but
+> **`memory/` at the repo root** when `.org/roles.json` has `_meta.repo_role` equal to `$ARGUMENTS` (single-role
+> repo: the repo root IS the role, projects are top-level folders, and `$ARGUMENTS/<x>` paths mean `<x>`).
+> **Tiered brain:** if `<mem>/role/` exists, `<mem>/ROLE.md` is the short CORE tier (always injected, keep it
+> under ~14 KB) and `<mem>/role/*.md` are DETAIL files (gotchas, patterns, best practices, index, ...). Read both
+> tiers when deduping; file new bullets into the matching detail file, and touch the core only for rules that are
+> critical across projects or to update the Projects list.
+
 ## Steps
 
 1. **Validate role.** Read `.org/roles.json`. If `$ARGUMENTS` is empty or not listed under `roles`, print the valid role names and stop. The roles.json lives at `.org/roles.json` (relative to repo root, which is your cwd).
@@ -62,7 +70,7 @@ This is a full RECONCILE, not an append. You are rewriting the brain to be bette
    >
    > Return exactly one line: `added=<N> merged=<M> removed=<R> old_lines=<L1> new_lines=<L2>`
 
-3. **Shrink-guard** (you, main thread, after subagent returns): parse the subagent's summary line. If `new_lines < 0.60 * old_lines`, the reconcile was too aggressive — restore `$ARGUMENTS/memory/ROLE.md.bak` over `$ARGUMENTS/memory/ROLE.md` and report:
+3. **Shrink-guard** (tiered brain: measure old vs new lines across `ROLE.md` + `role/*.md` combined, and back up every file you rewrite as `<file>.bak`) (you, main thread, after subagent returns): parse the subagent's summary line. If `new_lines < 0.60 * old_lines`, the reconcile was too aggressive — restore `$ARGUMENTS/memory/ROLE.md.bak` over `$ARGUMENTS/memory/ROLE.md` and report:
    `REVERTED: $ARGUMENTS reconcile shrunk <L1>→<L2> lines (<pct>% of original), which is below the 60% floor. Inspect ROLE.md.bak to debug.`
    Then stop. Otherwise, keep the new file.
 

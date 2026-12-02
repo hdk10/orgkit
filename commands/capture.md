@@ -13,6 +13,14 @@ The Stop hook (`role_digest.py`) only regex-scrapes pre-written `[LESSON]/[PATTE
 
 **The richest lessons usually aren't in the code diff — they're in the conversation** ("we tried X, it broke because Y, so we switched to Z"). The Stop hook records a pointer to the session transcript in `_pending.md`; this command reads that transcript so the *reasoning*, *decisions*, and *dead-ends* get captured, not just the final code.
 
+> **Paths (read first).** `<mem>` below means the role's memory dir: `$ARGUMENTS/memory/` normally, but
+> **`memory/` at the repo root** when `.org/roles.json` has `_meta.repo_role` equal to `$ARGUMENTS` (single-role
+> repo: the repo root IS the role, projects are top-level folders, and `$ARGUMENTS/<x>` paths mean `<x>`).
+> **Tiered brain:** if `<mem>/role/` exists, `<mem>/ROLE.md` is the short CORE tier (always injected, keep it
+> under ~14 KB) and `<mem>/role/*.md` are DETAIL files (gotchas, patterns, best practices, index, ...). Read both
+> tiers when deduping; file new bullets into the matching detail file, and touch the core only for rules that are
+> critical across projects or to update the Projects list.
+
 ## Steps
 
 1. **Validate role.** Read `.org/roles.json`. If `$ARGUMENTS` is empty or not listed under `roles`, print the valid role names and stop.
