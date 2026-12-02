@@ -54,6 +54,7 @@ _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE))
 
 from core import (  # noqa: E402
+    is_cloud,
     repo_role,
     role_path,
     detect_repo_root,
@@ -322,15 +323,17 @@ def tag_scrape_all(
         pend_md = pending_md_path(repo_root, role)
 
         since_ts = read_marker_ts(marker)
-        if since_ts == 0.0:
-            # First run — set baseline and skip (avoid massive backfill on first install)
+        first_run = since_ts == 0.0
+        if first_run:
+            # First run: set the file-scan baseline (avoid a massive backfill), but still
+            # harvest live reply tags below, or a fresh cloud container loses turn one.
             write_marker(marker)
-            continue
 
         new_tags = 0
         files_changed: list[Path] = []
+        cloud = is_cloud()
 
-        for fpath in _files_modified_since(role_dir, since_ts):
+        for fpath in ([] if first_run else _files_modified_since(role_dir, since_ts)):
             # Skip the memory files themselves to avoid feedback loops
             if mem_dir in fpath.parents or fpath == r_md or fpath == pend_md:
                 continue
@@ -342,7 +345,7 @@ def tag_scrape_all(
                 if _append_tag_to_role_md(r_md, tag, body, fpath, repo_root):
                     new_tags += 1
 
-        if files_changed:
+        if files_changed and not cloud:  # cloud: git history already records changed files
             # Queue a brief entry in _pending.md for later /role-promote
             file_list = ", ".join(
                 str(f.relative_to(repo_root)) for f in files_changed[:5]
@@ -358,7 +361,8 @@ def tag_scrape_all(
         # the active role with no edits (discussion-only session). Deduped by path
         # so the per-turn Stop hook leaves at most one pointer per transcript.
         queued_transcript = False
-        if transcript_path and (files_changed or role == active_role):
+        if transcript_path and not cloud and (files_changed or role == active_role):
+            # (cloud transcripts die with the container, so a pointer is useless there)
             if not _pending_has_transcript(pend_md, transcript_path):
                 _append_to_pending(
                     pend_md,
@@ -379,12 +383,40 @@ def tag_scrape_all(
 
         write_marker(marker)
 
+    if is_cloud() and summary:
+        _cloud_persist(repo_root, [pending_md_path(repo_root, r) for r, _, _ in summary])
+
     for role, n_files, n_tags in summary:
         print(
             f"[role_digest] {role}: {n_files} files changed, {n_tags} tags captured "
             f"(file tags→ROLE.md, live reply tags→_pending.md)",
             file=sys.stderr,
         )
+
+
+def _cloud_persist(repo_root: Path, pending_files: list[Path]) -> None:
+    """Cloud only: commit + push the captured _pending.md right away, so lessons
+    survive the container. Commits ONLY those files (pathspec), rebases with
+    autostash, best-effort: never blocks or fails the session."""
+    import subprocess
+    rels = [str(p.relative_to(repo_root)) for p in pending_files if p.exists()]
+    if not rels:
+        return
+    def git(*a, t=60):
+        return subprocess.run(["git", "-C", str(repo_root), *a], capture_output=True, text=True, timeout=t)
+    try:
+        if not git("status", "--porcelain", "--", *rels).stdout.strip():
+            return
+        git("add", "--", *rels)
+        c = git("commit", "-q", "-m", "memory: lessons captured in cloud session", "--", *rels)
+        if c.returncode:
+            return
+        git("pull", "-q", "--rebase", "--autostash", t=120)
+        p = git("push", "-q", t=120)
+        print(f"[role_digest] cloud: pushed lessons ({'ok' if p.returncode == 0 else 'push failed: ' + p.stderr.strip()[:120]})",
+              file=sys.stderr)
+    except Exception as e:  # never break the session
+        print(f"[role_digest] cloud persist skipped: {e}", file=sys.stderr)
 
 
 # ---------------------------------------------------------------------------

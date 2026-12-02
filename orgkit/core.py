@@ -208,6 +208,13 @@ def list_top_dirs(repo_root: Path, exclude: set[str] | None = None) -> list[str]
     )
 
 
+def is_cloud() -> bool:
+    """True inside a Claude Code cloud (web) session: the container and its local
+    transcript vanish when the session ends, so anything not pushed is lost."""
+    return (os.environ.get("CLAUDE_CODE_REMOTE", "").lower() in ("1", "true")
+            or bool(os.environ.get("CLAUDE_CODE_REMOTE_SESSION_ID")))
+
+
 def repo_role(repo_root: Path) -> str | None:
     """Single-role repo mode: roles.json `_meta.repo_role` names the one role whose
     folder IS the repo root (e.g. a `data-science` repo). None in multi-role repos."""

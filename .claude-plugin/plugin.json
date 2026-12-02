@@ -2,7 +2,7 @@
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "orgkit",
   "displayName": "orgkit",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Turn a Claude Code repo into a self-organizing org: per-role memory brains auto-injected at session start, inline lessons auto-promoted, and a live ORG.md. Ships slash commands + lifecycle hooks plus a one-command onboarding flow.",
   "author": {
     "name": "orgkit"
