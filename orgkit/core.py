@@ -208,6 +208,15 @@ def list_top_dirs(repo_root: Path, exclude: set[str] | None = None) -> list[str]
     )
 
 
+def defer_to_vendored(repo_root: Path, this_file: str) -> bool:
+    """True when the repo carries its own vendored orgkit (`.org/orgkit/`) and this
+    script is NOT that copy: the global plugin then stands aside, so hooks never run
+    twice. Repos vendor orgkit so cloud sessions (where plugins may not install) still
+    get injection + capture via the repo's own .claude/settings.json hooks."""
+    v = repo_root / ".org" / "orgkit"
+    return (v / "core.py").exists() and Path(this_file).resolve().parent != v.resolve()
+
+
 def is_cloud() -> bool:
     """True inside a Claude Code cloud (web) session: the container and its local
     transcript vanish when the session ends, so anything not pushed is lost."""

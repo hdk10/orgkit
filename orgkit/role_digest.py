@@ -54,6 +54,7 @@ _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE))
 
 from core import (  # noqa: E402
+    defer_to_vendored,
     is_cloud,
     repo_role,
     role_path,
@@ -337,11 +338,16 @@ def tag_scrape_all(
             # Skip the memory files themselves to avoid feedback loops
             if mem_dir in fpath.parents or fpath == r_md or fpath == pend_md:
                 continue
+            # tooling/config dirs hold tag TEMPLATES (e.g. command docs), not lessons
+            if {".claude", ".org", ".git"} & set(fpath.relative_to(repo_root).parts):
+                continue
             files_changed.append(fpath)
             text = safe_read(fpath)
             for m in TAG_RE.finditer(text):
                 tag = m.group(1)
                 body = m.group(2).strip()
+                if body.startswith("<") or "$ARGUMENTS" in body:
+                    continue  # template placeholder, not a lesson
                 if _append_tag_to_role_md(r_md, tag, body, fpath, repo_root):
                     new_tags += 1
 
@@ -434,6 +440,8 @@ def main() -> int:
     mode = args.mode or "scrape"
     if mode == "scrape":
         repo_root = detect_repo_root()
+        if defer_to_vendored(repo_root, __file__):
+            return 0  # the repo's vendored orgkit handles this session
         # The Stop hook passes a JSON payload on stdin with the transcript path.
         # Best-effort: read it if present so we can point /capture at the
         # conversation. Never block or crash when run manually (no stdin).

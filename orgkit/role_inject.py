@@ -29,6 +29,7 @@ _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE))
 
 from core import (  # noqa: E402
+    defer_to_vendored,
     repo_role,
     role_path,
     detect_repo_root,
@@ -417,6 +418,8 @@ def main() -> int:
     cwd = payload.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
 
     repo_root = detect_repo_root()
+    if defer_to_vendored(repo_root, __file__):
+        return 0  # the repo's vendored orgkit handles this session
     roles = load_roles(repo_root)
     if not roles:
         return 0  # no roles configured — nothing to inject

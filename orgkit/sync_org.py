@@ -29,6 +29,7 @@ _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE))
 
 from core import (  # noqa: E402
+    defer_to_vendored,
     repo_role,
     detect_repo_root,
     load_roles_cfg,
@@ -264,7 +265,7 @@ def main() -> int:
     )
     args = ap.parse_args()
     repo_root = detect_repo_root()
-    if repo_role(repo_root):
+    if repo_role(repo_root) or defer_to_vendored(repo_root, __file__):
         return 0  # single-role repo: no org chart to render (ORG.md / ORG_PLAN.md would be noise)
     regenerate(repo_root, auto_stub=args.auto_stub)
     return 0
