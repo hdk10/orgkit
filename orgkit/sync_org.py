@@ -66,61 +66,35 @@ def _folder_locations(folder: str, role_names: set[str], on_disk: set[str], repo
 def needs_regen(repo_root: Path, out_file: Path) -> bool:
     """Return True if ORG.md needs to be rebuilt.
 
-    Staleness must reflect DEEP changes, not just top-level dir mtimes. On
-    macOS, editing a file nested inside a role dir (e.g. <role>/memory/ROLE.md
-    or a [LESSON]-tagged note in <role>/<project>/) does NOT bump the role
-    dir's own mtime, so a top-level-only stat() would miss exactly the edits
-    produced by the core orgkit workflow. We therefore walk each role/.org
-    subtree for the newest .md mtime and compare that against ORG.md.
+    ORG.md is derived from roles.json plus each role's ROLE.md and each
+    project's PROJECT.md, so only those inputs are compared against it.
+    Walking every .md made routine writes such as _pending.md and .last_digest
+    markers rewrite ORG.md on every session.
     """
     if not out_file.exists():
         return True
     out_mtime = out_file.stat().st_mtime
-    if repo_root.stat().st_mtime > out_mtime:
+
+    def newer(p: Path) -> bool:
+        try:
+            return p.stat().st_mtime > out_mtime
+        except OSError:
+            return False
+
+    # Directory mtimes catch folders added or removed (drives the unmapped and
+    # missing flags); nested file edits do not bump them, so the memory files
+    # are stat-ed individually below.
+    if newer(repo_root) or newer(repo_root / ".org" / "roles.json"):
         return True
-    rf = repo_root / ".org" / "roles.json"
-    if rf.exists() and rf.stat().st_mtime > out_mtime:
-        return True
-    for p in repo_root.iterdir():
-        if not p.name.startswith(".") and p.is_dir():
-            try:
-                if p.stat().st_mtime > out_mtime:
-                    return True
-            except OSError:
-                continue
-            # Top-level dir mtime alone misses nested edits (macOS doesn't
-            # propagate child mtimes to the parent). Walk the subtree for the
-            # newest .md file so deep ROLE.md/_pending.md/lesson edits count.
-            if _newest_md_mtime(p) > out_mtime:
+    for role_dir in repo_root.iterdir():
+        if role_dir.name.startswith(".") or not role_dir.is_dir():
+            continue
+        if newer(role_dir) or newer(role_dir / "memory" / "ROLE.md"):
+            return True
+        for proj in role_dir.iterdir():
+            if proj.is_dir() and newer(proj / "memory" / "PROJECT.md"):
                 return True
-    # The engine's own .org/ dir (markers, config) can change too.
-    org_dir = repo_root / ".org"
-    if org_dir.is_dir() and _newest_md_mtime(org_dir) > out_mtime:
-        return True
     return False
-
-
-def _newest_md_mtime(root: Path) -> float:
-    """Return the newest mtime among .md files (and ROLE-memory markers) under
-    ``root``, walking the full subtree. Returns 0.0 if nothing is found.
-
-    Skips noisy/irrelevant dirs (VCS, caches, vendored deps) so a session
-    start hook stays cheap.
-    """
-    newest = 0.0
-    skip = {".git", "__pycache__", "node_modules", ".venv", "venv"}
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in skip]
-        for fn in filenames:
-            # .md files plus the role-memory markers the adoption plan tracks.
-            if fn.endswith(".md") or fn in {".last_promote", ".last_digest"}:
-                try:
-                    m = (Path(dirpath) / fn).stat().st_mtime
-                except OSError:
-                    continue
-                if m > newest:
-                    newest = m
-    return newest
 
 
 def regenerate(repo_root: Path, auto_stub: bool = False) -> None:

@@ -318,6 +318,84 @@ def t_scrape_skips_nested_git():
           "role_digest skips nested git repos (no vendored-doc pollution)")
 
 
+def _scrape_env():
+    home, env = sandbox_env()
+    repo = new_repo()
+    py(SETUP, "--target", repo, "--fresh", "--roles", "eng:Build", "--yes", env=env)
+    env2 = dict(env); env2["CLAUDE_PROJECT_DIR"] = str(repo)
+    return repo, env2
+
+
+def _stale_marker(repo):
+    import time as _t
+    (repo / "eng" / "memory" / ".last_digest").write_text(json.dumps({"ts": _t.time() - 99999}))
+
+
+def t_scrape_walks_registered_nested_repo():
+    """A nested git repo registered in roles.json is a real project and IS scraped."""
+    repo, env2 = _scrape_env()
+    nested = repo / "eng" / "realproj"
+    (nested / ".git").mkdir(parents=True)
+    (nested / "NOTES.md").write_text("[GOTCHA]: registered repo tag\n")
+    rj = repo / ".org" / "roles.json"
+    cfg = json.loads(rj.read_text())
+    cfg["roles"]["eng"].setdefault("folders", []).append("realproj")
+    rj.write_text(json.dumps(cfg))
+    _stale_marker(repo)
+    py(repo / ".org" / "role_digest.py", "scrape", env=env2)
+    check("registered repo tag" in (repo / "eng" / "memory" / "ROLE.md").read_text(),
+          "role_digest walks registered nested repos")
+
+
+def t_scrape_notebook_json_and_size():
+    """Notebooks: cell sources only; .json skipped; oversized files skipped."""
+    repo, env2 = _scrape_env()
+    proj = repo / "eng" / "work"
+    proj.mkdir()
+    nb = {"cells": [
+        {"cell_type": "markdown", "source": ["[LESSON]: notebook cell tag\n"]},
+        {"cell_type": "code", "source": "x = 1", "outputs": [
+            {"text": "[LESSON]: notebook output tag\n"}]},
+    ]}
+    (proj / "a.ipynb").write_text(json.dumps(nb))
+    (proj / "b.json").write_text(json.dumps({"k": "[LESSON]: json file tag\n"}))
+    (proj / "big.md").write_text("[LESSON]: oversized file tag\n" + "x" * 600_000)
+    _stale_marker(repo)
+    py(repo / ".org" / "role_digest.py", "scrape", env=env2)
+    role_md = (repo / "eng" / "memory" / "ROLE.md").read_text()
+    check("notebook cell tag" in role_md, "role_digest reads notebook cell sources")
+    check("notebook output tag" not in role_md, "role_digest ignores notebook outputs")
+    check("json file tag" not in role_md, "role_digest skips .json files")
+    check("oversized file tag" not in role_md, "role_digest skips files over MAX_FILE_BYTES")
+
+
+def t_needs_regen_ignores_pending():
+    """_pending.md writes must not trigger an ORG.md rebuild; ROLE.md edits must."""
+    sys.path.insert(0, str(ORGKIT))
+    import importlib
+    import sync_org
+    importlib.reload(sync_org)
+    d = Path(tempfile.mkdtemp())
+    (d / ".org").mkdir()
+    (d / ".org" / "roles.json").write_text("{}")
+    (d / "eng" / "memory").mkdir(parents=True)
+    (d / "eng" / "memory" / "ROLE.md").write_text("x")
+    out = d / "ORG.md"
+    out.write_text("org")
+    future = out.stat().st_mtime + 100
+    os.utime(out, (future, future))
+    check(not sync_org.needs_regen(d, out), "needs_regen: fresh ORG.md is not regenerated")
+    (d / "eng" / "memory" / "_pending.md").write_text("queued")
+    past = out.stat().st_mtime + 50
+    os.utime(d / "eng" / "memory" / "_pending.md", (past + 200, past + 200))
+    os.utime(d / "eng" / "memory", (future - 1, future - 1))
+    os.utime(d / "eng", (future - 1, future - 1))
+    os.utime(d, (future - 1, future - 1))
+    check(not sync_org.needs_regen(d, out), "needs_regen: _pending.md write does not churn ORG.md")
+    os.utime(d / "eng" / "memory" / "ROLE.md", (future + 50, future + 50))
+    check(sync_org.needs_regen(d, out), "needs_regen: ROLE.md edit triggers regen")
+
+
 def t_install_cron_honest():
     sys.path.insert(0, str(ORGKIT))
     src = (ORGKIT / "install_cron.py").read_text()
@@ -353,6 +431,9 @@ def main() -> int:
     t_migrate_classify()
     t_migrate_scaffolds_brains()
     t_scrape_skips_nested_git()
+    t_scrape_walks_registered_nested_repo()
+    t_scrape_notebook_json_and_size()
+    t_needs_regen_ignores_pending()
     t_install_cron_honest()
     t_uninstall(repo, env)
 

@@ -65,6 +65,7 @@ from core import (  # noqa: E402
     safe_read,
     EXCLUDE_DIRS,
     INCLUDE_EXTS,
+    MAX_FILE_BYTES,
     role_memory_dir,
     role_md_path,
     pending_md_path,
@@ -90,14 +91,18 @@ SECTION_MAP: dict[str, str] = {
 # File discovery
 # ---------------------------------------------------------------------------
 
-def _files_modified_since(role_dir: Path, since_ts: float):
-    """Yield files inside role_dir with mtime > since_ts."""
+def _files_modified_since(role_dir: Path, since_ts: float, registered: frozenset[str] = frozenset()):
+    """Yield files inside role_dir with mtime > since_ts (and <= MAX_FILE_BYTES).
+
+    Nested git repos are skipped unless their directory name is a registered
+    project folder in roles.json (those are real, active projects). Unregistered
+    nested repos are vendored/unknown: their doc examples must not be scraped.
+    """
     for dirpath, dirnames, filenames in os.walk(role_dir):
-        # Skip excluded dirs AND nested git repos (vendored/standalone projects
-        # like a cloned tool — their doc examples must not be scraped as lessons).
         dirnames[:] = [
             d for d in dirnames
-            if d not in EXCLUDE_DIRS and not (Path(dirpath) / d / ".git").exists()
+            if d not in EXCLUDE_DIRS
+            and (d in registered or not (Path(dirpath) / d / ".git").exists())
         ]
         for fn in filenames:
             ext = os.path.splitext(fn)[1].lower()
@@ -105,10 +110,33 @@ def _files_modified_since(role_dir: Path, since_ts: float):
                 continue
             full = Path(dirpath) / fn
             try:
-                if full.stat().st_mtime > since_ts:
-                    yield full
+                st = full.stat()
             except OSError:
                 continue
+            if st.st_mtime > since_ts and st.st_size <= MAX_FILE_BYTES:
+                yield full
+
+
+def _scan_text(fpath: Path) -> str:
+    """Text to tag-scan. Notebooks: only markdown/code cell sources (decoded,
+    no outputs or base64). .json is not scraped (tags there sit inside escaped
+    string literals)."""
+    ext = fpath.suffix.lower()
+    if ext == ".json":
+        return ""
+    text = safe_read(fpath)
+    if ext == ".ipynb":
+        try:
+            nb = json.loads(text)
+        except ValueError:
+            return ""
+        parts = []
+        for cell in nb.get("cells", []):
+            if cell.get("cell_type") in ("markdown", "code"):
+                src = cell.get("source", "")
+                parts.append("".join(src) if isinstance(src, list) else str(src))
+        return "\n".join(parts)
+    return text
 
 
 # ---------------------------------------------------------------------------
@@ -309,6 +337,7 @@ def tag_scrape_all(
     roles = load_roles(repo_root)
     active_role = _active_role(repo_root, cwd, roles)
     summary: list[tuple[str, int, int]] = []
+    registered = frozenset(f for r in roles.values() for f in r.get("folders", []))
 
     for role in sorted(roles.keys()):
         role_dir = role_path(repo_root, role)
@@ -334,7 +363,7 @@ def tag_scrape_all(
         files_changed: list[Path] = []
         cloud = is_cloud()
 
-        for fpath in ([] if first_run else _files_modified_since(role_dir, since_ts)):
+        for fpath in ([] if first_run else _files_modified_since(role_dir, since_ts, registered)):
             # Skip the memory files themselves to avoid feedback loops
             if mem_dir in fpath.parents or fpath == r_md or fpath == pend_md:
                 continue
@@ -342,7 +371,7 @@ def tag_scrape_all(
             if {".claude", ".org", ".git"} & set(fpath.relative_to(repo_root).parts):
                 continue
             files_changed.append(fpath)
-            text = safe_read(fpath)
+            text = _scan_text(fpath)
             for m in TAG_RE.finditer(text):
                 tag = m.group(1)
                 body = m.group(2).strip()
